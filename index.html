@@ -8,28 +8,81 @@
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
     button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    #status:empty { display: none; }
+    #status { padding: .5rem .75rem; border-radius: .25rem; background: #eef2f7; }
+    #status[data-kind="warning"] { background: #fff4d6; }
+    #status[data-kind="error"] { background: #fde2e2; }
+    #draft-block[hidden] { display: none; }
   </style>
 </head>
 <body>
   <h1>Входящие заявки</h1>
   <form>
     <label for="message">Текст заявки</label>
-    <textarea id="message" rows="4"></textarea>
+    <textarea id="message" rows="4" required></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section id="draft-block" hidden>
+    <p>Тема: <strong id="topic"></strong></p>
+    <label for="draft">Черновик ответа — проверьте и при необходимости отредактируйте перед отправкой</label>
+    <textarea id="draft" rows="6"></textarea>
+  </section>
   <script type="module">
+    const TOPIC_LABELS = { delivery: "Доставка", pricing: "Цены и стоимость", other: "Другое" };
     const form = document.querySelector("form");
-    const result = document.querySelector("#result");
+    const button = form.querySelector("button");
+    const message = document.querySelector("#message");
+    const status = document.querySelector("#status");
+    const block = document.querySelector("#draft-block");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+
+    function showStatus(text, kind = "info") {
+      status.textContent = text;
+      status.dataset.kind = kind;
+    }
+
+    function clearDraft() {
+      block.hidden = true;
+      topic.textContent = "";
+      draft.value = "";
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      // Старый черновик убираем сразу: он относится к предыдущей заявке.
+      clearDraft();
+      const text = message.value;
+      if (text.trim() === "") {
+        showStatus("Введите текст заявки.", "error");
+        message.focus();
+        return;
+      }
+      button.disabled = true;
+      showStatus("Разбираем заявку…");
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        const data = await reply.json();
+        if (data.status === "ready" && TOPIC_LABELS[data.topic] && typeof data.draft === "string") {
+          topic.textContent = TOPIC_LABELS[data.topic];
+          draft.value = data.draft;
+          block.hidden = false;
+          showStatus("Готово. Черновик — подсказка, решение об отправке за вами.");
+        } else if (data.status === "invalid_input") {
+          showStatus("Введите текст заявки.", "error");
+        } else {
+          showStatus("AI не смог разобрать заявку. Определите тему и напишите ответ вручную.", "warning");
+        }
+      } catch {
+        showStatus("Сервис недоступен. Разберите заявку вручную или повторите позже.", "warning");
+      } finally {
+        button.disabled = false;
+      }
     });
   </script>
 </body>
